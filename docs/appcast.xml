@@ -6,6 +6,25 @@
     <description>Updates for Meeting Noter</description>
     <language>en</language>
     <item>
+      <title>1.10</title>
+      <pubDate>Fri, 30 Oct 2026 18:00:00 +0000</pubDate>
+      <sparkle:version>12</sparkle:version>
+      <sparkle:shortVersionString>1.10</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h3>Choose your own recording shortcut</h3>
+        <ul>
+          <li>Pick any global start/stop combination in Settings → Recording</li>
+          <li>There is no shortcut by default anymore: if you used ⌘⇧R, set it again in Settings</li>
+        </ul>
+      ]]></description>
+      <enclosure
+        url="https://github.com/deemiles/meeting-noter/releases/download/v1.10.0/MeetingNoter.dmg"
+        length="4400083"
+        type="application/octet-stream"
+        sparkle:edSignature="MpGUItKDgpN9y3g5B4ht8LeGxghpAe/xTFlsC81ykhlOksCfzncNt/mm6YgvN1zgWXxOhk1lL46xLJ52uewgDw==" />
+    </item>
+    <item>
       <title>1.9.1</title>
       <pubDate>Mon, 12 Oct 2026 12:00:00 +0000</pubDate>
       <sparkle:version>11</sparkle:version>
