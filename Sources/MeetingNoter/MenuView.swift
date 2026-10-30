@@ -217,7 +217,7 @@ struct MenuView: View {
     private var statusLine: some View {
         switch state.phase {
         case .idle:
-            Text("Ready · ⌘⇧R from anywhere")
+            Text(state.recordHotKey.map { "Ready · \($0.display) from anywhere" } ?? "Ready")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         case .recording:

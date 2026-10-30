@@ -165,7 +165,7 @@ final class PermissionsModel: ObservableObject {
 }
 
 extension PermissionsModel {
-    /// Cheap check for the code paths that bypass the menu — the global ⌘⇧R hotkey above all.
+    /// Cheap check for the code paths that bypass the menu — the global hotkey above all.
     static var recordingAllowed: Bool {
         CGPreflightScreenCaptureAccess()
             && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized

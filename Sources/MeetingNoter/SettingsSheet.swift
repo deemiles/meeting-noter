@@ -1,4 +1,5 @@
 import SwiftUI
+import Carbon.HIToolbox
 
 /// Settings as a sheet on the main window. The menu bar keeps its own compact copy;
 /// this one has room to explain itself.
@@ -24,6 +25,9 @@ struct SettingsSheet: View {
                         toggle("Launch Meeting Noter at login",
                                isOn: Binding(get: { state.launchAtLogin },
                                              set: { state.setLaunchAtLogin($0) }))
+                        row(label: "Start/stop shortcut") {
+                            ShortcutRecorder()
+                        }
                         row(label: "Transcript language") {
                             Picker("", selection: Binding(get: { state.language },
                                                           set: { state.language = $0 })) {
@@ -146,5 +150,97 @@ struct SettingsSheet: View {
             trailing()
         }
         .controlSize(.small)
+    }
+}
+
+/// Click, then press the combination. Esc cancels, Delete clears. The shortcut works
+/// from any app, so a bare letter is refused — it would fire on every keystroke.
+private struct ShortcutRecorder: View {
+    @EnvironmentObject var state: AppState
+    @State private var isRecording = false
+    @State private var monitor: Any?
+    @State private var message: String?
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack(spacing: 6) {
+                Button(action: toggle) {
+                    Text(label)
+                        .font(.callout.monospaced())
+                        .frame(minWidth: 110)
+                        .foregroundStyle(isRecording || state.recordHotKey == nil
+                                         ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                }
+                .help(isRecording ? "Press the new shortcut. Esc cancels, Delete clears."
+                                  : "Click to record a shortcut")
+
+                if state.recordHotKey != nil, !isRecording {
+                    Button {
+                        state.setRecordHotKey(nil)
+                        message = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Remove the shortcut")
+                }
+            }
+            if let message {
+                Text(message).font(.caption).foregroundStyle(.orange)
+            }
+        }
+        .onDisappear(perform: stop)
+    }
+
+    private var label: String {
+        if isRecording { return "Type shortcut…" }
+        return state.recordHotKey?.display ?? "None"
+    }
+
+    private func toggle() {
+        isRecording ? stop() : start()
+    }
+
+    private func start() {
+        message = nil
+        isRecording = true
+        state.suspendRecordHotKey()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            handle(event)
+            return nil // swallowed, so Return and Esc do not also close the sheet
+        }
+    }
+
+    private func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        guard isRecording else { return }
+        isRecording = false
+        state.resumeRecordHotKey()
+    }
+
+    private func handle(_ event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let bare = flags.intersection([.command, .control, .option, .shift]).isEmpty
+        switch Int(event.keyCode) {
+        case kVK_Escape where bare:
+            stop()
+            return
+        case kVK_Delete where bare:
+            stop()
+            state.setRecordHotKey(nil)
+            return
+        default:
+            break
+        }
+
+        guard let hotKey = HotKey(event: event) else {
+            message = "Use ⌘, ⌃ or ⌥ together with a key."
+            return
+        }
+        stop()
+        if !state.setRecordHotKey(hotKey) {
+            message = "\(hotKey.display) is taken by another app."
+        }
     }
 }

@@ -22,6 +22,8 @@ final class AppState: ObservableObject {
     @Published var transcriptionProgress: [String: TranscriptionProgress] = [:]
     @Published var viewingRecording: Recording?
     @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
+    /// The global start/stop shortcut; nil until the user picks one in Settings.
+    @Published private(set) var recordHotKey: HotKey? = HotKey.load()
 
     @AppStorage("language") private var languageRaw = TranscriptLanguage.ukrainian.rawValue
     @AppStorage("source") private var sourceRaw = CaptureSource.slack.rawValue
@@ -66,7 +68,28 @@ final class AppState: ObservableObject {
         hotKey = HotKeyManager { [weak self] in
             Task { @MainActor in self?.toggleRecording() }
         }
+        hotKey?.register(recordHotKey)
     }
+
+    // MARK: - Global shortcut
+
+    /// Sets or clears the global shortcut. Returns false, keeping the previous one, when
+    /// macOS refuses the combination because another app already holds it.
+    @discardableResult
+    func setRecordHotKey(_ newValue: HotKey?) -> Bool {
+        guard hotKey?.register(newValue) ?? false else {
+            hotKey?.register(recordHotKey)
+            return false
+        }
+        recordHotKey = newValue
+        HotKey.save(newValue)
+        return true
+    }
+
+    /// While the user is typing a new combination, the old one must not start a recording.
+    func suspendRecordHotKey() { hotKey?.register(nil) }
+
+    func resumeRecordHotKey() { hotKey?.register(recordHotKey) }
 
     // MARK: - Recording
 

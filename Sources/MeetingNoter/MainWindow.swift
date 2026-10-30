@@ -116,7 +116,8 @@ struct MainWindowView: View {
                 .font(.system(size: 26))
                 .foregroundStyle(.tertiary)
             Text("No recordings yet").font(.callout.weight(.medium))
-            Text("Press record, or ⌘⇧R from\nany app during a call.")
+            Text(state.recordHotKey.map { "Press record, or \($0.display) from\nany app during a call." }
+                 ?? "Press record when a call starts.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -328,7 +329,8 @@ private struct RecordPanel: View {
                             Text(state.phase == .stopping ? "Saving…" : "Ready")
                                 .font(.callout.weight(.semibold))
                         }
-                        Text(state.isRecording ? state.source.title : "⌘⇧R from anywhere")
+                        Text(state.isRecording ? state.source.title
+                             : state.recordHotKey.map { "\($0.display) from anywhere" } ?? "Press to record")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }

@@ -18,7 +18,7 @@ Every meeting-notes tool wants your audio on their servers. This one keeps it on
 - **Speaker separation without diarization** — the mic and the system audio are captured as two distinct tracks, transcribed separately, and merged by timecode. Lines come out labelled `Me` / `Them`.
 - **Five languages** — Ukrainian, English, Spanish, German, Russian. Speaker labels and AI summaries come back in the language the call was held in.
 - **Optional AI summaries** — topics, decisions, action items via the Claude CLI (`summary.md`), plus one-click **Copy notes** that flattens the summary into a chat-ready message for Slack or email.
-- **Global hotkey ⌘⇧R** — start or stop from any app, with a live timer in the menu bar.
+- **Optional global hotkey** — pick any combination in Settings to start or stop from any app, with a live timer in the menu bar. None is set by default.
 - **A real window** — recordings on the left, the selected transcript and summary on the right, with full-text search. The menu bar stays for one-click recording.
 - **Headless re-transcription** — `MeetingNoter --retranscribe <folder> [ru|en]`.
 - **Auto-updates** — Sparkle checks in the background and installs in place.
@@ -61,7 +61,7 @@ Press **Allow** and the system prompt appears. If the prompt has already been sp
 
 Screen access is read by ScreenCaptureKit when the process starts, so granting it to a running app does nothing until relaunch. The gate detects that case and offers a **Restart Meeting Noter** button rather than leaving you with an app that records empty frames.
 
-Until both are granted the record button is replaced by the gate, and the ⌘⇧R hotkey refuses to start with an explanatory message.
+Until both are granted the record button is replaced by the gate, and the global hotkey refuses to start with an explanatory message.
 
 ## Summaries and Claude Code
 
@@ -85,7 +85,7 @@ The CLI is found by checking the usual install locations, then asking an interac
 | `MainWindow.swift` | The window: sidebar of recordings plus a detail pane. |
 | `MainWindowController.swift` | Owns the NSWindow — an accessory app does not get SwiftUI `Window` scenes presented for it — and flips the Dock icon on and off with it. |
 | `MenuView.swift` | Liquid Glass menu bar popover: `glassEffect`, pulsing record button. |
-| `HotKey.swift` | Carbon `RegisterEventHotKey` — no Accessibility permission required. |
+| `HotKey.swift` | The user-chosen global shortcut via Carbon `RegisterEventHotKey` — no Accessibility permission required. |
 
 ### Never read a pipe only after the process exits
 
