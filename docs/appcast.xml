@@ -6,6 +6,26 @@
     <description>Updates for Meeting Noter</description>
     <language>en</language>
     <item>
+      <title>1.11.1</title>
+      <pubDate>Sat, 19 Dec 2026 21:00:00 +0000</pubDate>
+      <sparkle:version>14</sparkle:version>
+      <sparkle:shortVersionString>1.11.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h3>Keep your recordings in Google Drive</h3>
+        <ul>
+          <li>Connect in Settings → Google Drive and pick a folder</li>
+          <li>After transcription the video moves to Drive and frees space on your Mac — only once Drive has an identical copy</li>
+          <li>Transcripts and summaries stay on the Mac and are copied to Drive too</li>
+        </ul>
+      ]]></description>
+      <enclosure
+        url="https://github.com/deemiles/meeting-noter/releases/download/v1.11.1/MeetingNoter.dmg"
+        length="4734307"
+        type="application/octet-stream"
+        sparkle:edSignature="CUBE4eC6UAShn5VlRjka4m4TUfpj6fPoFNmnpI9EiwG/aZlBkI3InEvwQlzD23AgySuL9SHVSkmjHPQuk7cfCA==" />
+    </item>
+    <item>
       <title>1.11</title>
       <pubDate>Sat, 19 Dec 2026 19:00:00 +0000</pubDate>
       <sparkle:version>13</sparkle:version>
