@@ -35,6 +35,15 @@ echo
 echo "Gatekeeper assessment:"
 spctl --assess --type open --context context:primary-signature -vv "$DMG" 2>&1 || true
 
+# Stapling rewrites the image, so the signature make-dmg.sh printed no longer matches.
+# This one, taken from the final file, is the one that goes into the appcast.
+SIGN_UPDATE="$(find "$PROJECT_DIR/.build/artifacts" -name sign_update -type f | head -1)"
+if [[ -n "$SIGN_UPDATE" ]]; then
+  echo
+  echo "Appcast signature (use this one):"
+  "$SIGN_UPDATE" "$DMG"
+fi
+
 echo
 echo "Notarized: $DMG"
 echo "Users can now open the app with a normal double-click — no right-click needed."

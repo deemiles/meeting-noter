@@ -40,7 +40,7 @@ echo "Built: $DMG ($(du -h "$DMG" | cut -f1))"
 # Sparkle needs an EdDSA signature and the file length for the appcast entry.
 SIGN_UPDATE="$(find "$PROJECT_DIR/.build/artifacts" -name sign_update -type f | head -1)"
 if [[ -n "$SIGN_UPDATE" ]]; then
-  echo "Appcast signature:"
+  echo "Appcast signature (before notarization; notarize.sh prints the final one):"
   "$SIGN_UPDATE" "$DMG"
 else
   echo "note: sign_update not found — run 'swift package resolve' to sign the update" >&2
