@@ -5,7 +5,10 @@ import AppKit
 struct RecordingDetailView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var summarizer: SummarizerAvailability
+    @EnvironmentObject var drive: DriveSync
     @State private var copied: Copied?
+    /// The summary language picked for this recording; nil until the user touches it.
+    @State private var pickedLanguage: TranscriptLanguage?
     @State private var editRequest = ""
     @FocusState private var editFocused: Bool
 
@@ -28,6 +31,10 @@ struct RecordingDetailView: View {
                     summaryInvite
                 }
 
+                if let report = state.report(for: recording), !report.keyframes.isEmpty {
+                    ScreensCard(recording: recording, keyframes: report.keyframes)
+                }
+
                 transcriptCard
             }
             .padding(.horizontal, 22)
@@ -37,7 +44,10 @@ struct RecordingDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(detailBackground)
-        .onChange(of: recording.id) { editRequest = "" }
+        .onChange(of: recording.id) {
+            editRequest = ""
+            pickedLanguage = nil
+        }
     }
 
     private var detailBackground: some View {
@@ -62,11 +72,19 @@ struct RecordingDetailView: View {
                 if let duration = recording.meta.duration {
                     chip(icon: "clock", text: durationString(duration))
                 }
-                chip(icon: "globe", text: recording.meta.language.uppercased())
+                if let spoken = recording.languageLabel {
+                    chip(icon: "waveform", text: recording.transcriptLanguage?.title ?? spoken)
+                        .help("Language spoken on the call")
+                }
                 if recording.hasSummary {
                     chip(icon: "sparkles", text: "Summary", tint: .purple)
                 }
+                cloudChip
                 Spacer(minLength: 0)
+            }
+
+            if let report = state.report(for: recording), !report.participants.isEmpty || report.me != nil {
+                peopleRow(report)
             }
 
             actionBar
@@ -75,13 +93,15 @@ struct RecordingDetailView: View {
 
     private var actionBar: some View {
         HStack(spacing: 8) {
-            if summarizer.isAvailable, recording.hasTranscript {
+            if summarizer.isAvailable, recording.hasTranscript, recording.hasSummary {
                 action(
-                    recording.hasSummary ? "Refresh summary" : "Summarize",
+                    "Refresh summary",
                     icon: "sparkles",
                     tint: .purple,
                     busy: state.summarizing.contains(recording.id)
-                ) { state.generateSummary(recording) }
+                ) { state.generateSummary(recording, language: summaryLanguage.wrappedValue) }
+                SummaryLanguagePicker(selection: summaryLanguage, spoken: recording.transcriptLanguage, compact: true)
+                    .disabled(state.summarizing.contains(recording.id))
             }
 
             if recording.hasSummary {
@@ -100,8 +120,96 @@ struct RecordingDetailView: View {
                 }
             }
 
+            if state.videoInsightsEnabled, state.report(for: recording) == nil,
+               recording.hasLocalVideo || recording.isInCloud, recording.meta.status == .done {
+                action("Read video", icon: "eye", busy: state.analyzing.contains(recording.id)) {
+                    state.analyzeVideo(recording)
+                }
+                .help("Find out who spoke and what was on screen")
+            }
+            if recording.meta.cloud?.folderID != nil {
+                action("Open in Drive", icon: "arrow.up.forward.square") { drive.openInDrive(recording) }
+            }
             action("Show in Finder", icon: "folder") { state.openFolder(recording) }
             Spacer(minLength: 0)
+        }
+    }
+
+    /// The picker's value: the user's pick, else the language the recording would use anyway.
+    private var summaryLanguage: Binding<TranscriptLanguage> {
+        Binding(
+            get: { pickedLanguage ?? state.summaryLanguage(for: recording) },
+            set: { pickedLanguage = $0 }
+        )
+    }
+
+    /// Who was on the call, as the video tiles named them.
+    private func peopleRow(_ report: VisualAnalyzer.Report) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "person.2.fill")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ForEach(report.participants.prefix(8), id: \.self) { name in
+                personChip(name)
+            }
+            if let me = report.me {
+                personChip(me, isMe: true)
+            }
+        }
+    }
+
+    private func personChip(_ name: String, isMe: Bool = false) -> some View {
+        HStack(spacing: 5) {
+            Text(initials(name))
+                .font(.system(size: 9, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .frame(width: 18, height: 18)
+                .background(SpeakerPalette.color(for: name).gradient, in: Circle())
+            Text(isMe ? "\(name) · you" : name)
+                .font(.caption)
+                .foregroundStyle(isMe ? .secondary : .primary)
+        }
+        .padding(.leading, 3)
+        .padding(.trailing, 9)
+        .padding(.vertical, 3)
+        .glassEffect(.regular, in: .capsule)
+    }
+
+    private func initials(_ name: String) -> String {
+        name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined().uppercased()
+    }
+
+    /// Where the video is: uploading, in Drive, failed, or only on this Mac.
+    @ViewBuilder
+    private var cloudChip: some View {
+        if let fraction = state.analysisProgress[recording.id] {
+            chip(icon: "eye", text: "Reading video \(Int(fraction * 100))%", tint: .teal)
+                .contentTransition(.numericText())
+                .help("Finding who spoke and what was on screen")
+        }
+        if let fraction = drive.progress[recording.id] {
+            chip(icon: "icloud.and.arrow.up", text: "Uploading \(Int(fraction * 100))%", tint: .blue)
+                .contentTransition(.numericText())
+        } else if drive.downloading.contains(recording.id) {
+            chip(icon: "icloud.and.arrow.down", text: "Fetching video…", tint: .blue)
+        } else if let failure = drive.failures[recording.id] {
+            Button { drive.retry(recording.id) } label: {
+                chip(icon: "exclamationmark.icloud", text: "Upload failed · Retry", tint: .orange)
+            }
+            .buttonStyle(.plain)
+            .help(failure)
+        } else if recording.isInCloud {
+            Button { drive.openInDrive(recording) } label: {
+                chip(icon: "checkmark.icloud", text: recording.hasLocalVideo ? "In Drive" : "Video in Drive", tint: .blue)
+            }
+            .buttonStyle(.plain)
+            .help("Open in Google Drive")
+        } else if drive.isConnected, recording.hasLocalVideo, recording.meta.status == .done {
+            Button { drive.enqueue(recording.id) } label: {
+                chip(icon: "icloud.and.arrow.up", text: "Move to Drive")
+            }
+            .buttonStyle(.plain)
+            .help("Upload the video to Google Drive and free the space on this Mac")
         }
     }
 
@@ -129,30 +237,42 @@ struct RecordingDetailView: View {
     /// Shown when a transcript exists but no summary does — the action is worth inviting
     /// rather than leaving it to be discovered in the row of buttons above.
     private var summaryInvite: some View {
-        Button {
-            state.generateSummary(recording)
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "sparkles")
-                    .font(.title3)
-                    .foregroundStyle(.purple)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Summarize this call").font(.callout.weight(.medium))
-                    Text("Topics, decisions and action items via Claude.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+        HStack(spacing: 10) {
+            Button {
+                state.generateSummary(recording, language: summaryLanguage.wrappedValue)
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "sparkles")
+                        .font(.title3)
+                        .foregroundStyle(.purple)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Summarize this call").font(.callout.weight(.medium))
+                        Text("Topics, decisions and action items via Claude, in \(summaryLanguage.wrappedValue.title).")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .contentTransition(.interpolate)
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
+                .contentShape(Rectangle())
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            SummaryLanguagePicker(selection: summaryLanguage, spoken: recording.transcriptLanguage)
+
+            Button {
+                state.generateSummary(recording, language: summaryLanguage.wrappedValue)
+            } label: {
+                Image(systemName: "arrow.right.circle.fill")
+                    .font(.title2)
+                    .foregroundStyle(.purple)
+            }
+            .buttonStyle(.plain)
+            .help("Summarize")
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.tint(.purple.opacity(0.12)).interactive(), in: .rect(cornerRadius: 16))
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular.tint(.purple.opacity(0.12)), in: .rect(cornerRadius: 16))
     }
 
     private func summaryCard(_ summary: String) -> some View {
@@ -226,9 +346,17 @@ struct RecordingDetailView: View {
 
     private var transcriptCard: some View {
         card(title: "Transcript", icon: "text.alignleft", tint: nil) {
-            if recording.hasTranscript {
+            if recording.hasTranscript, recording.meta.status != .transcribing {
+                TranscribeInLanguageMenu(recording: recording, title: "Wrong language? Transcribe again…")
+                    .menuStyle(.button)
+                    .buttonStyle(.link)
+                    .menuIndicator(.hidden)
+                    .font(.caption)
+                    .fixedSize()
                 TranscriptBody(text: state.transcriptText(for: recording))
                     .equatable()
+            } else if recording.hasTranscript {
+                transcriptPlaceholder
             } else {
                 transcriptPlaceholder
             }
@@ -258,7 +386,10 @@ struct RecordingDetailView: View {
                 } else {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text("Starting transcription…").foregroundStyle(.secondary)
+                        Text(drive.downloading.contains(recording.id)
+                             ? "Fetching the video from Google Drive…"
+                             : "Starting transcription…")
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -428,13 +559,9 @@ private struct TranscriptBody: View, Equatable {
         let time: String
         let speaker: String?
         let body: String
-        /// Speakers alternate colour so a conversation is scannable; which speaker gets
-        /// which colour is decided by first appearance, since the labels are localised.
-        var isFirstSpeaker = false
     }
 
     private static func parse(_ text: String) -> [Line] {
-        var firstSpeaker: String?
         return text.components(separatedBy: .newlines)
             .enumerated()
             .compactMap { index, raw -> Line? in
@@ -448,14 +575,12 @@ private struct TranscriptBody: View, Equatable {
                 let rest = raw[raw.index(after: close)...].trimmingCharacters(in: .whitespaces)
 
                 guard let colon = rest.firstIndex(of: ":"),
-                      rest.distance(from: rest.startIndex, to: colon) <= 20 else {
+                      rest.distance(from: rest.startIndex, to: colon) <= 40 else {
                     return Line(id: index, time: time, speaker: nil, body: rest)
                 }
                 let speaker = String(rest[..<colon])
                 let body = rest[rest.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-                if firstSpeaker == nil { firstSpeaker = speaker }
-                return Line(id: index, time: time, speaker: speaker, body: body,
-                            isFirstSpeaker: speaker == firstSpeaker)
+                return Line(id: index, time: time, speaker: speaker, body: body)
             }
     }
 
@@ -472,7 +597,7 @@ private struct TranscriptBody: View, Equatable {
                         if let speaker = line.speaker {
                             Text(speaker)
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(line.isFirstSpeaker ? Color.purple : Color.green)
+                                .foregroundStyle(SpeakerPalette.color(for: speaker))
                         }
                         Text(line.body)
                             .font(.callout)
@@ -494,4 +619,120 @@ private func inlineMarkdown(_ text: String) -> AttributedString {
             interpretedSyntax: .inlineOnlyPreservingWhitespace
         )
     )) ?? AttributedString(text)
+}
+
+// MARK: - Speakers and screens
+
+/// A steady colour per speaker: the same name is the same colour in the transcript and in
+/// the people row, on every launch. "Me"-style labels are always green.
+enum SpeakerPalette {
+    private static let colors: [Color] = [.purple, .orange, .blue, .pink, .teal, .indigo, .brown, .mint]
+    private static let selfLabels: Set<String> = Set(TranscriptLanguage.allCases.map(\.speakerLabels.me))
+
+    static func color(for speaker: String) -> Color {
+        if selfLabels.contains(speaker) { return .green }
+        // A stable hash — String.hashValue changes between launches.
+        let hash = speaker.unicodeScalars.reduce(UInt32(5381)) { ($0 << 5) &+ $0 &+ $1.value }
+        return colors[Int(hash % UInt32(colors.count))]
+    }
+}
+
+/// Frames where the picture settled on something new: slides, a shared screen, a document.
+/// Click one to open it full size.
+private struct ScreensCard: View {
+    let recording: Recording
+    let keyframes: [VisualAnalyzer.Keyframe]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("On screen", systemImage: "rectangle.on.rectangle")
+                    .font(.headline)
+                    .foregroundStyle(.teal)
+                Spacer()
+                Text("\(keyframes.count) \(keyframes.count == 1 ? "frame" : "frames")")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 10) {
+                    ForEach(keyframes) { keyframe in
+                        Thumbnail(url: recording.folder
+                            .appendingPathComponent(VisualAnalyzer.framesFolder)
+                            .appendingPathComponent(keyframe.image),
+                                  time: keyframe.time)
+                    }
+                }
+                .padding(.bottom, 4)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+            shape.fill(Color.teal.opacity(0.07))
+                .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+        }
+    }
+
+    private struct Thumbnail: View {
+        let url: URL
+        let time: Double
+        @State private var image: NSImage?
+        @State private var hovering = false
+
+        var body: some View {
+            Button {
+                NSWorkspace.shared.open(url)
+            } label: {
+                ZStack(alignment: .bottomLeading) {
+                    Group {
+                        if let image {
+                            Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+                        } else {
+                            Color.primary.opacity(0.06)
+                        }
+                    }
+                    .frame(width: 176, height: 110)
+                    .clipped()
+
+                    Text(clock)
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.black.opacity(0.55), in: Capsule())
+                        .padding(6)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(hovering ? 0.35 : 0.1), lineWidth: hovering ? 1.5 : 0.5))
+                .scaleEffect(hovering ? 1.03 : 1)
+                .animation(.spring(duration: 0.25), value: hovering)
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .help("Open full size")
+            .task(id: url) { image = await Self.load(url) }
+        }
+
+        private var clock: String {
+            let s = Int(time)
+            return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
+                             : String(format: "%d:%02d", s / 60, s % 60)
+        }
+
+        /// Downsampled off the main thread, so a long strip scrolls smoothly.
+        private static func load(_ url: URL) async -> NSImage? {
+            await Task.detached(priority: .utility) {
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                      let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceThumbnailMaxPixelSize: 400,
+                      ] as CFDictionary) else { return nil }
+                return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+            }.value
+        }
+    }
 }

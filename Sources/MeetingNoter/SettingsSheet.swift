@@ -28,15 +28,28 @@ struct SettingsSheet: View {
                         row(label: "Start/stop shortcut") {
                             ShortcutRecorder()
                         }
-                        row(label: "Transcript language") {
-                            Picker("", selection: Binding(get: { state.language },
-                                                          set: { state.language = $0 })) {
-                                ForEach(TranscriptLanguage.allCases) { language in
-                                    Text(language.title).tag(language)
-                                }
-                            }
-                            .labelsHidden()
-                            .frame(width: 160)
+                    }
+
+                    section("Video") {
+                        VStack(alignment: .leading, spacing: 3) {
+                            toggle("Recognize speakers and what was on screen",
+                                   isOn: Binding(get: { state.videoInsightsEnabled },
+                                                 set: { state.videoInsightsEnabled = $0 }))
+                            caption("Reads names from the video tiles and keeps frames of slides and shared screens. Runs on this Mac.")
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            toggle("Let Claude look at the screenshots",
+                                   isOn: Binding(get: { state.claudeSeesScreens },
+                                                 set: { state.claudeSeesScreens = $0 }))
+                            caption("Better summaries of charts and designs; slower, and uses more tokens. Without it Claude gets only the text read from the screen.")
+                        }
+                        .disabled(!state.videoInsightsEnabled)
+                    }
+
+                    // Hidden in builds without a Google OAuth client: there is nothing to set up.
+                    if state.drive.isConfigured {
+                        section("Google Drive") {
+                            DriveSettings()
                         }
                     }
 
@@ -102,7 +115,7 @@ struct SettingsSheet: View {
                 .padding(24)
             }
         }
-        .frame(width: 520, height: 540)
+        .frame(width: 520, height: 640)
     }
 
     private var header: some View {
@@ -131,6 +144,13 @@ struct SettingsSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .glassEffect(.regular, in: .rect(cornerRadius: 14))
         }
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func toggle(_ title: String, isOn: Binding<Bool>) -> some View {
@@ -242,5 +262,122 @@ private struct ShortcutRecorder: View {
         if !state.setRecordHotKey(hotKey) {
             message = "\(hotKey.display) is taken by another app."
         }
+    }
+}
+
+/// Connect, pick the folder, and see what is still only on this Mac.
+private struct DriveSettings: View {
+    @EnvironmentObject var state: AppState
+    @EnvironmentObject var drive: DriveSync
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !drive.isConfigured {
+                Text("This build has no Google sign-in configured. Add a Google OAuth client to google-oauth.env and rebuild — see the README.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if drive.isConnected {
+                connected
+            } else {
+                disconnected
+            }
+            if let error = drive.error {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .controlSize(.small)
+    }
+
+    private var disconnected: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "icloud.and.arrow.up")
+                .font(.title2)
+                .foregroundStyle(.blue)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Keep videos in Google Drive, not on this Mac")
+                    .font(.callout.weight(.medium))
+                Text("Once a call is transcribed, its video goes to a Drive folder you pick and is deleted here. Transcripts and summaries stay on this Mac and are copied to Drive as well.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    drive.connect()
+                } label: {
+                    HStack(spacing: 6) {
+                        if drive.isConnecting { ProgressView().controlSize(.mini) }
+                        Text(drive.isConnecting ? "Waiting for the browser…" : "Connect Google Drive…")
+                    }
+                }
+                .disabled(drive.isConnecting)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var connected: some View {
+        row("Account") {
+            Text(drive.account ?? "").font(.callout).foregroundStyle(.secondary)
+        }
+        row("Folder") {
+            HStack(spacing: 8) {
+                Button {
+                    drive.openFolderInDrive()
+                } label: {
+                    Label(drive.folderName ?? "Meeting Noter", systemImage: "folder.fill")
+                        .lineLimit(1)
+                }
+                .buttonStyle(.link)
+                .help("Open in Google Drive")
+                Button(drive.isConnecting ? "Waiting…" : "Change…") { drive.connect() }
+                    .disabled(drive.isConnecting)
+            }
+        }
+        Toggle(isOn: $drive.autoUploadNew) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Move new recordings to Drive").font(.callout)
+                Text("Uploads the video once the transcript is ready, then frees the space here.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .toggleStyle(.switch)
+
+        let uploading = drive.progress.count
+        if uploading > 0 {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.mini)
+                Text(uploading == 1 ? "Uploading a recording…" : "Uploading \(uploading) recordings…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+
+        let localOnly = drive.localOnly
+        if !localOnly.isEmpty {
+            row("\(localOnly.count) older \(localOnly.count == 1 ? "recording" : "recordings") on this Mac · \(size(localOnly))") {
+                Button("Move to Drive") { drive.uploadLocalOnly() }
+            }
+        }
+
+        Button("Disconnect", role: .destructive) { drive.disconnect() }
+            .buttonStyle(.link)
+            .font(.caption)
+    }
+
+    private func row<Trailing: View>(_ label: String, @ViewBuilder trailing: () -> Trailing) -> some View {
+        HStack {
+            Text(label).font(.callout)
+            Spacer(minLength: 12)
+            trailing()
+        }
+    }
+
+    private func size(_ recordings: [Recording]) -> String {
+        ByteCountFormatter.string(fromByteCount: recordings.reduce(0) { $0 + $1.localVideoSize }, countStyle: .file)
     }
 }

@@ -74,25 +74,67 @@ struct MeetingNoterApp: App {
     }
 
     /// Headless mode: `MeetingNoter --retranscribe <recording folder> [uk|en|es|de|ru]`.
+    /// Without a language whisper detects it.
     private static func runCLIIfNeeded() {
         let arguments = CommandLine.arguments
+        // `--analyze <folder>`: reads the video, prints what it found, writes visual.json.
+        if let index = arguments.firstIndex(of: "--analyze"), arguments.count > index + 1 {
+            let folder = URL(fileURLWithPath: arguments[index + 1])
+            Task.detached {
+                let start = Date()
+                do {
+                    let report = try await VisualAnalyzer.analyze(
+                        movie: folder.appendingPathComponent("recording.mov"), into: folder)
+                    print(String(format: "analyzed in %.1fs: %d samples, video: %@",
+                                 Date().timeIntervalSince(start), report.observations.count,
+                                 report.sawVideo ? "yes" : "black"))
+                    print("me:", report.me ?? "-", "| participants:", report.participants)
+                    for observation in report.observations.prefix(40) {
+                        print(String(format: "%6.1f", observation.time), observation.names, "lit:", observation.highlighted)
+                    }
+                    if let data = try? Data(contentsOf: folder.appendingPathComponent("meta.json")),
+                       let meta = try? JSONDecoder.iso8601.decode(RecordingMeta.self, from: data),
+                       Transcriber.applySpeakerNames(in: folder, language: meta.language, report: report) {
+                        print("speakers named in transcript.txt")
+                    }
+                    for keyframe in report.keyframes {
+                        print("keyframe", Int(keyframe.time), keyframe.image, keyframe.text.prefix(120).replacingOccurrences(of: "\n", with: " | "))
+                    }
+                } catch {
+                    print("FAIL", error)
+                }
+                exit(0)
+            }
+            dispatchMain()
+        }
+        #if DEBUG
+        if arguments.contains("--vision-selftest") {
+            exit(VisionSelfTest.run() ? 0 : 1)
+        }
+        if arguments.contains("--drive-selftest") {
+            Task { @MainActor in
+                exit(await DriveSelfTest.run() ? 0 : 1)
+            }
+            dispatchMain()
+        }
+        #endif
         guard let flagIndex = arguments.firstIndex(of: "--retranscribe"),
               arguments.count > flagIndex + 1 else { return }
 
         let folder = URL(fileURLWithPath: arguments[flagIndex + 1])
         let language = arguments.count > flagIndex + 2
-            ? (TranscriptLanguage(rawValue: arguments[flagIndex + 2]) ?? .ukrainian)
-            : .ukrainian
+            ? TranscriptLanguage(rawValue: arguments[flagIndex + 2])
+            : nil
 
         let semaphore = DispatchSemaphore(value: 0)
         Task.detached {
             do {
-                let transcriptURL = try await Transcriber.transcribe(
+                let result = try await Transcriber.transcribe(
                     movie: folder.appendingPathComponent("recording.mov"),
                     language: language,
                     into: folder
                 )
-                print("OK: \(transcriptURL.path)")
+                print("OK (\(result.language)): \(result.transcriptURL.path)")
             } catch {
                 print("FAIL: \(error.localizedDescription)")
             }

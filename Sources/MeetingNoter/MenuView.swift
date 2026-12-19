@@ -395,12 +395,11 @@ struct MenuView: View {
             .glassEffect(.regular.tint(.red.opacity(0.2)), in: .rect(cornerRadius: 14))
     }
 
-    // MARK: - Language and source pickers
+    // MARK: - Source picker
 
     private var pickers: some View {
         GlassEffectContainer(spacing: 10) {
             VStack(alignment: .leading, spacing: 8) {
-                languageMenu
                 // The four app sources share a 2x2; "Screen" takes its own row, since it is
                 // the catch-all rather than a fifth app.
                 VStack(spacing: 6) {
@@ -424,36 +423,6 @@ struct MenuView: View {
         }
         .disabled(state.isRecording)
         .opacity(state.isRecording ? 0.5 : 1)
-    }
-
-    /// Five languages would overflow a row of chips, so the picker collapses into a menu.
-    private var languageMenu: some View {
-        Menu {
-            ForEach(TranscriptLanguage.allCases) { language in
-                Button {
-                    state.language = language
-                } label: {
-                    if state.language == language {
-                        Label(language.title, systemImage: "checkmark")
-                    } else {
-                        Text(language.title)
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "globe").font(.caption)
-                Text(state.language.title).font(.callout)
-                Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .fixedSize()
-        .glassEffect(.regular.interactive(), in: .capsule)
     }
 
     private func chip(icon: String, title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
@@ -519,6 +488,7 @@ struct MenuView: View {
 
 struct RecordingRow: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var drive: DriveSync
     @EnvironmentObject var summarizer: SummarizerAvailability
     @State private var copiedSummary = false
     let recording: Recording
@@ -625,7 +595,13 @@ struct RecordingRow: View {
             let seconds = Int(duration) % 60
             parts.append(String(format: "%d:%02d", minutes, seconds))
         }
-        parts.append(recording.meta.language.uppercased())
+        if let label = recording.languageLabel { parts.append(label) }
+        if let fraction = state.analysisProgress[recording.id] {
+            parts.append("reading video \(Int(fraction * 100))%")
+        }
+        if let fraction = drive.progress[recording.id] {
+            parts.append("to Drive \(Int(fraction * 100))%")
+        }
         switch recording.meta.status {
         case .transcribing:
             if let progress = state.transcriptionProgress[recording.id] {

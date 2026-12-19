@@ -206,7 +206,13 @@ enum Summarizer {
         }
     }
 
-    static func summarize(transcriptURL: URL, language: TranscriptLanguage, into folder: URL) async throws -> URL {
+    static func summarize(
+        transcriptURL: URL,
+        language: TranscriptLanguage,
+        into folder: URL,
+        visual: VisualAnalyzer.Report? = nil,
+        showScreenshots: Bool = false
+    ) async throws -> URL {
         guard let claudePath else {
             throw TranscriberError.processFailed("claude", -1, "Claude CLI not found")
         }
@@ -263,7 +269,9 @@ enum Summarizer {
             Не пересказывай дословно, только суть.
             """
         }
-        let summary = try await runClaude(claudePath, prompt: instruction + "\n\n" + transcript)
+        let context = visual.map { videoContext($0, folder: folder, language: language, showScreenshots: showScreenshots) }
+        let prompt = [instruction, context?.text, transcript].compactMap { $0 }.joined(separator: "\n\n")
+        let summary = try await runClaude(claudePath, prompt: prompt, readableFolder: context?.imagesFolder)
         let summaryURL = folder.appendingPathComponent("summary.md")
         try summary.write(to: summaryURL, atomically: true, encoding: .utf8)
         return summaryURL
@@ -301,10 +309,83 @@ enum Summarizer {
     }
 
     /// Runs `claude -p` and returns its stdout, throwing on a failure or an empty reply.
-    private static func runClaude(_ claudePath: String, prompt: String) async throws -> String {
+    /// What the video adds to the transcript: who was on the call, and what was on screen —
+    /// as text read on the Mac, and optionally the screenshots for Claude to look at.
+    private static func videoContext(
+        _ report: VisualAnalyzer.Report, folder: URL, language: TranscriptLanguage, showScreenshots: Bool
+    ) -> (text: String, imagesFolder: URL?) {
+        var parts: [String] = []
+        let labels = language.speakerLabels
+        if !report.participants.isEmpty || report.me != nil {
+            var line = "Context from the call's video:"
+            if !report.participants.isEmpty {
+                line += " participants seen on screen: \(report.participants.joined(separator: ", "))."
+            }
+            if let me = report.me {
+                line += " Lines labelled \"\(labels.me)\" are \(me) (the person who recorded the call)."
+            }
+            line += " Use real names for owners of action items when the transcript makes them clear."
+            parts.append(line)
+        }
+
+        // Text read from frames where the picture changed: slides, shared screens, documents.
+        // Lines repeated from earlier frames (call UI, panels) are dropped; the total is capped.
+        var seen = Set<String>()
+        var screens: [String] = []
+        var budget = 12_000
+        for keyframe in report.keyframes {
+            let fresh = keyframe.text.split(separator: "\n").map(String.init).filter { line in
+                let key = line.lowercased()
+                return line.count > 2 && seen.insert(key).inserted
+            }
+            guard fresh.count >= 3, budget > 0 else { continue }
+            let block = "[\(Self.clock(keyframe.time))]\n" + fresh.joined(separator: "\n")
+            screens.append(String(block.prefix(budget)))
+            budget -= block.count
+        }
+
+        var imagesFolder: URL?
+        var images: [String] = []
+        if showScreenshots, !report.keyframes.isEmpty {
+            let framesURL = folder.appendingPathComponent(VisualAnalyzer.framesFolder)
+            // At most ten, spread over the call.
+            let step = max(1, Int((Double(report.keyframes.count) / 10).rounded(.up)))
+            images = stride(from: 0, to: report.keyframes.count, by: step).map {
+                let keyframe = report.keyframes[$0]
+                return "[\(Self.clock(keyframe.time))] \(framesURL.appendingPathComponent(keyframe.image).path)"
+            }
+            imagesFolder = framesURL
+        }
+
+        if !screens.isEmpty || !images.isEmpty {
+            var block = "What was shown on screen during the call"
+            if !screens.isEmpty {
+                block += " — text read from the screen, by timestamp:\n\n" + screens.joined(separator: "\n\n")
+            }
+            if !images.isEmpty {
+                block += "\n\nScreenshots of what was on screen (open them with the Read tool):\n" + images.joined(separator: "\n")
+            }
+            block += "\n\nIf the screen showed real content (slides, documents, dashboards, code) and not just faces or the call app, add a final section \"## \(language.shownHeading)\" with what was shown and the key facts or numbers from it, tied to the discussion. Otherwise leave that section out."
+            parts.append(block)
+        }
+        return (parts.joined(separator: "\n\n"), imagesFolder)
+    }
+
+    private static func clock(_ seconds: Double) -> String {
+        let s = Int(seconds)
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
+                         : String(format: "%02d:%02d", s / 60, s % 60)
+    }
+
+    private static func runClaude(_ claudePath: String, prompt: String, readableFolder: URL? = nil) async throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: claudePath)
-        process.arguments = ["-p", prompt, "--output-format", "text"]
+        var arguments = ["-p", prompt, "--output-format", "text"]
+        if let readableFolder {
+            // Lets Claude open the screenshots and nothing else.
+            arguments += ["--allowedTools", "Read", "--add-dir", readableFolder.path]
+        }
+        process.arguments = arguments
         let outputPipe = Pipe()
         let errorPipe = Pipe()
         process.standardOutput = outputPipe

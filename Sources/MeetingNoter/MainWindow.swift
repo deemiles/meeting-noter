@@ -226,6 +226,7 @@ private struct DateGroup {
 
 private struct SidebarRow: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var drive: DriveSync
     let recording: Recording
 
     var body: some View {
@@ -247,6 +248,8 @@ private struct SidebarRow: View {
                 Text("\(Int(progress.overall * 100))%")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.tertiary)
+            } else {
+                CloudBadge(recording: recording)
             }
         }
         .padding(.vertical, 4)
@@ -261,10 +264,19 @@ private struct SidebarRow: View {
         } else if recording.meta.status != .done {
             Button("Transcribe") { state.retryTranscription(recording) }
         }
+        if recording.meta.status != .transcribing {
+            TranscribeInLanguageMenu(recording: recording)
+        }
         if recording.hasSummary {
             Button("Copy notes") { state.copySummaryAsMessage(recording) }
         }
         Button("Show in Finder") { state.openFolder(recording) }
+        if recording.meta.cloud?.folderID != nil {
+            Button("Open in Google Drive") { drive.openInDrive(recording) }
+        }
+        if drive.failures[recording.id] != nil {
+            Button("Retry upload to Drive") { drive.retry(recording.id) }
+        }
         Divider()
         Button("Move to Trash", role: .destructive) {
             withAnimation(.spring(duration: 0.3)) { state.delete(recording) }
@@ -291,7 +303,7 @@ private struct SidebarRow: View {
         if let duration = recording.meta.duration {
             parts.append(String(format: "%d:%02d", Int(duration) / 60, Int(duration) % 60))
         }
-        parts.append(recording.meta.language.uppercased())
+        if let label = recording.languageLabel { parts.append(label) }
         switch recording.meta.status {
         case .transcribing: parts.append("transcribing")
         case .failed: parts.append("failed")

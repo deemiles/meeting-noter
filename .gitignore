@@ -14,3 +14,6 @@ xcuserdata/
 
 # brag intermediates (630 frames + stems)
 brag-output/work/
+
+# Google OAuth client for Drive upload
+google-oauth.env

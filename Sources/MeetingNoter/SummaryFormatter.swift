@@ -4,7 +4,7 @@ import Foundation
 /// Markdown headings and bullets become plain lines with emoji section markers, because
 /// most chat clients render raw `##` literally and it reads like a leaked file.
 enum SummaryFormatter {
-    private enum Section { case topics, decisions, actions, other }
+    private enum Section { case topics, decisions, actions, shown, other }
 
     /// Recognises a heading in any supported language, so summaries written by an older
     /// prompt (or in a different language than the current setting) still format correctly.
@@ -18,6 +18,7 @@ enum SummaryFormatter {
         if matches(all.map(\.decisions)) { return .decisions }
         // "Action items" is what earlier versions of the prompt produced.
         if matches(all.map(\.actions) + ["action items", "actions"]) { return .actions }
+        if matches(TranscriptLanguage.allCases.map(\.shownHeading)) { return .shown }
         return .other
     }
 
@@ -26,6 +27,7 @@ enum SummaryFormatter {
         case .topics: return "💬"
         case .decisions: return "✅"
         case .actions: return "📌"
+        case .shown: return "🖥"
         case .other: return "•"
         }
     }

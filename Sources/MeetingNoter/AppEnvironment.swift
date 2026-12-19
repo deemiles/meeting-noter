@@ -7,6 +7,12 @@ import SwiftUI
 final class AppEnvironment {
     static let shared = AppEnvironment()
 
+    /// Running from the command line (`--retranscribe`, `--drive-selftest`), with no UI.
+    nonisolated static var isHeadless: Bool {
+        let arguments = CommandLine.arguments
+        return ["--retranscribe", "--drive-selftest", "--analyze", "--vision-selftest"].contains { arguments.contains($0) }
+    }
+
     let state = AppState()
     let updater = UpdaterViewModel()
     let models = ModelDownloader()
@@ -19,6 +25,7 @@ final class AppEnvironment {
     func inject<Content: View>(_ content: Content) -> some View {
         content
             .environmentObject(state)
+            .environmentObject(state.drive)
             .environmentObject(updater)
             .environmentObject(models)
             .environmentObject(permissions)

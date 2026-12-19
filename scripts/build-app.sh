@@ -35,6 +35,22 @@ fi
 APPCAST_URL="${APPCAST_URL:-https://deemiles.github.io/meeting-noter/appcast.xml}"
 SPARKLE_PUBLIC_KEY="${SPARKLE_PUBLIC_KEY:-q1MfGUxoJqNETTbZrkb7WXg+Jjf13XrAHimAL2i6KKs=}"
 
+# Google Drive sign-in: a "Desktop app" OAuth client from Google Cloud Console. Kept out of
+# git in google-oauth.env (GOOGLE_CLIENT_ID=…, GOOGLE_CLIENT_SECRET=…). Without it the app
+# still builds — the Drive section in Settings just says it is not configured.
+if [[ -f "$PROJECT_DIR/google-oauth.env" ]]; then
+  source "$PROJECT_DIR/google-oauth.env"
+fi
+GOOGLE_PLIST=""
+if [[ -n "${GOOGLE_CLIENT_ID:-}" && -n "${GOOGLE_CLIENT_SECRET:-}" ]]; then
+  GOOGLE_PLIST="	<key>GoogleClientID</key>
+	<string>$GOOGLE_CLIENT_ID</string>
+	<key>GoogleClientSecret</key>
+	<string>$GOOGLE_CLIENT_SECRET</string>"
+else
+  echo "warning: no Google OAuth client (google-oauth.env) — Drive upload will be disabled" >&2
+fi
+
 cd "$PROJECT_DIR"
 swift build -c release
 
@@ -104,6 +120,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<string>$SPARKLE_PUBLIC_KEY</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
+$GOOGLE_PLIST
 </dict>
 </plist>
 PLIST

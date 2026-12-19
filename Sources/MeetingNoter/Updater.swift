@@ -28,9 +28,10 @@ final class UpdaterViewModel: ObservableObject {
     private let controller: SPUStandardUpdaterController
 
     init() {
-        // startingUpdater: true begins the background check cycle on launch.
+        // startingUpdater: true begins the background check cycle on launch. Not in the
+        // headless modes: there Sparkle would raise an alert off the main thread and crash.
         controller = SPUStandardUpdaterController(
-            startingUpdater: true,
+            startingUpdater: !AppEnvironment.isHeadless,
             updaterDelegate: nil,
             userDriverDelegate: nil
         )

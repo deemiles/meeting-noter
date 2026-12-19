@@ -10,10 +10,32 @@ enum RecordingStatus: String, Codable {
 
 struct RecordingMeta: Codable {
     var date: Date
+    /// The transcript's language: detected by whisper, or forced by the user on a re-run.
+    /// "auto" until the first transcription finishes.
     var language: String
     var duration: TimeInterval?
     var status: RecordingStatus
     var errorMessage: String?
+    /// The language the summary was written in — picked after the call, not before it.
+    var summaryLanguage: String?
+    /// Where the recording lives in Google Drive. Present once it is queued for upload.
+    var cloud: CloudInfo?
+}
+
+/// Drive file IDs for one recording. Every recording gets its own folder in Drive, with the
+/// video, the transcript and the summary inside.
+struct CloudInfo: Codable, Equatable {
+    var folderID: String?
+    var videoID: String?
+    var videoLink: String?
+    /// An unfinished resumable upload, so a restart or a lost network picks up where it was.
+    var uploadSession: String?
+    var transcriptID: String?
+    var subtitlesID: String?
+    var summaryID: String?
+    var folderLink: String?
+
+    var hasVideo: Bool { videoID != nil }
 }
 
 struct Recording: Identifiable {
@@ -33,11 +55,35 @@ struct Recording: Identifiable {
     var hasSummary: Bool {
         FileManager.default.fileExists(atPath: summaryURL.path)
     }
+
+    var hasLocalVideo: Bool {
+        FileManager.default.fileExists(atPath: movieURL.path)
+    }
+
+    /// The video is safely in Drive (and normally gone from this Mac).
+    var isInCloud: Bool { meta.cloud?.hasVideo == true }
+
+    /// The transcript's language when it is one Meeting Noter has prompts for.
+    var transcriptLanguage: TranscriptLanguage? { TranscriptLanguage(rawValue: meta.language) }
+
+    /// Short label for the list and the header, e.g. "UK"; nil before detection.
+    var languageLabel: String? {
+        meta.language == "auto" || meta.language.isEmpty ? nil : meta.language.uppercased()
+    }
+
+    var localVideoSize: Int64 {
+        ((try? FileManager.default.attributesOfItem(atPath: movieURL.path)[.size]) as? NSNumber)?.int64Value ?? 0
+    }
 }
 
 enum RecordingStore {
     static var baseFolder: URL {
-        FileManager.default
+        #if DEBUG
+        if let home = ProcessInfo.processInfo.environment["MEETINGNOTER_HOME"] {
+            return URL(fileURLWithPath: home, isDirectory: true)
+        }
+        #endif
+        return FileManager.default
             .urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("MeetingNoter", isDirectory: true)
     }
@@ -82,7 +128,7 @@ enum RecordingStore {
             } else if fm.fileExists(atPath: movieURL.path) {
                 // Video without metadata (a crash before the save, say) — reconstruct it.
                 let created = (try? movieURL.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
-                meta = RecordingMeta(date: created, language: "uk", duration: nil, status: .recorded)
+                meta = RecordingMeta(date: created, language: "auto", duration: nil, status: .recorded)
                 saveMeta(meta, in: folder)
             } else {
                 // Empty folder left by a failed start — drop it.
@@ -114,5 +160,13 @@ enum RecordingStore {
             && (name.hasSuffix(".wav") || name.hasSuffix(".json")) {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
         }
+    }
+}
+
+extension JSONDecoder {
+    static var iso8601: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
     }
 }

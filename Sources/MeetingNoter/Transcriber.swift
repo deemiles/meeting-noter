@@ -68,6 +68,17 @@ enum TranscriptLanguage: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The optional summary section about what was on screen.
+    var shownHeading: String {
+        switch self {
+        case .ukrainian: return "На екрані"
+        case .english: return "On screen"
+        case .spanish: return "En pantalla"
+        case .german: return "Auf dem Bildschirm"
+        case .russian: return "На экране"
+        }
+    }
+
     /// Section headings used when the summary is flattened into a chat message.
     var summaryHeadings: (topics: String, decisions: String, actions: String) {
         switch self {
@@ -151,14 +162,21 @@ enum Transcriber {
         let text: String
     }
 
-    /// Produces the transcript; returns the transcript.txt URL.
+    struct Result {
+        let transcriptURL: URL
+        /// Whisper's language code ("uk", "en", …) — the forced one, or what it detected.
+        let language: String
+    }
+
+    /// Produces the transcript. `language` nil lets whisper detect it, per track, so the
+    /// language is picked after the call rather than before it.
     /// `onProgress` fires as whisper works through each track.
     static func transcribe(
         movie movieURL: URL,
-        language: TranscriptLanguage,
+        language: TranscriptLanguage?,
         into folder: URL,
         onProgress: (@Sendable (TranscriptionProgress) -> Void)? = nil
-    ) async throws -> URL {
+    ) async throws -> Result {
         guard let whisper = whisperCLI else { throw TranscriberError.whisperNotFound }
         guard let model else { throw TranscriberError.modelNotFound }
 
@@ -166,14 +184,9 @@ enum Transcriber {
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
         guard !audioTracks.isEmpty else { throw TranscriberError.noAudioTracks }
 
-        // Track order in the file: 0 is system audio, 1 is the microphone.
-        let labels = language.speakerLabels
-        func speaker(for index: Int) -> String? {
-            guard audioTracks.count >= 2 else { return nil }
-            return index == 0 ? labels.others : labels.me
-        }
-
-        var segments: [Segment] = []
+        // Track order in the file: 0 is system audio, 1 is the microphone. The labels are
+        // localised, so they are filled in once the language is known.
+        var trackSegments: [(index: Int, language: String?, segments: [Segment])] = []
         let trackCount = audioTracks.count
         for (index, track) in audioTracks.enumerated() {
             try Task.checkCancellation()
@@ -193,7 +206,7 @@ enum Transcriber {
             try await run(whisper.path, [
                 "-m", model.path,
                 "-f", wavURL.path,
-                "-l", language.rawValue,
+                "-l", language?.rawValue ?? "auto",
                 "-bs", "5",
                 "-oj",
                 "-of", folder.appendingPathComponent("track-\(index)").path,
@@ -205,7 +218,26 @@ enum Transcriber {
                 ))
             }
 
-            segments += try parseSegments(jsonURL: jsonURL, speaker: speaker(for: index))
+            let parsed = try parseOutput(jsonURL: jsonURL)
+            trackSegments.append((index, parsed.language, parsed.segments))
+        }
+
+        // The track with the most speech decides; a near-silent one is easily misdetected.
+        let spoken = { (segments: [Segment]) in
+            segments.filter { !isHallucination($0.text) }.reduce(0) { $0 + $1.text.count }
+        }
+        let detected = language?.rawValue
+            ?? trackSegments.max { spoken($0.segments) < spoken($1.segments) }?.language
+            ?? "auto"
+        let labels = (TranscriptLanguage(rawValue: detected) ?? .english).speakerLabels
+        func speaker(for index: Int) -> String? {
+            guard audioTracks.count >= 2 else { return nil }
+            return index == 0 ? labels.others : labels.me
+        }
+        var segments = trackSegments.flatMap { track in
+            track.segments.map {
+                Segment(startMs: $0.startMs, endMs: $0.endMs, speaker: speaker(for: track.index), text: $0.text)
+            }
         }
         onProgress?(TranscriptionProgress(trackIndex: trackCount, trackCount: trackCount, fraction: 0))
 
@@ -219,7 +251,7 @@ enum Transcriber {
             to: folder.appendingPathComponent("transcript.srt"),
             atomically: true, encoding: .utf8
         )
-        return transcriptURL
+        return Result(transcriptURL: transcriptURL, language: detected)
     }
 
     // MARK: - Track extraction
@@ -307,20 +339,26 @@ enum Transcriber {
             let offsets: Offsets
             let text: String
         }
+        struct Info: Decodable {
+            let language: String?
+        }
         let transcription: [Item]
+        /// `{"language": "uk"}` — what whisper detected, or was told.
+        let result: Info?
     }
 
-    private static func parseSegments(jsonURL: URL, speaker: String?) throws -> [Segment] {
+    private static func parseOutput(jsonURL: URL) throws -> (language: String?, segments: [Segment]) {
         let data = try Data(contentsOf: jsonURL)
         let output = try JSONDecoder().decode(WhisperOutput.self, from: data)
-        return output.transcription.map {
+        let segments = output.transcription.map {
             Segment(
                 startMs: $0.offsets.from,
                 endMs: $0.offsets.to,
-                speaker: speaker,
+                speaker: nil,
                 text: $0.text.trimmingCharacters(in: .whitespacesAndNewlines)
             )
         }
+        return (output.result?.language, segments)
     }
 
     /// Whisper's stock hallucinations on silence and noise.
@@ -332,6 +370,64 @@ enum Transcriber {
     private static func isHallucination(_ text: String) -> Bool {
         let lowered = text.lowercased()
         return hallucinationMarkers.contains { lowered.contains($0) }
+    }
+
+    // MARK: - Speaker names
+
+    /// Replaces the generic "Them" label with the names the video revealed, in both
+    /// transcript.txt and transcript.srt. Every line that is not the user's own counts as
+    /// "Them", so running it again after a fresh analysis relabels cleanly. Returns true
+    /// when at least one line got a name.
+    @discardableResult
+    static func applySpeakerNames(in folder: URL, language: String, report: VisualAnalyzer.Report) -> Bool {
+        let srtURL = folder.appendingPathComponent("transcript.srt")
+        guard let srt = try? String(contentsOf: srtURL, encoding: .utf8) else { return false }
+        let labels = (TranscriptLanguage(rawValue: language) ?? .english).speakerLabels
+
+        var segments: [Segment] = []
+        for block in srt.components(separatedBy: "\n\n") {
+            let lines = block.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            guard lines.count >= 3 else { continue }
+            let times = lines[1].components(separatedBy: " --> ")
+            guard times.count == 2, let start = parseSRTTime(times[0]), let end = parseSRTTime(times[1]) else { continue }
+            let body = lines[2...].joined(separator: " ")
+            var speaker: String?
+            var text = body
+            if let colon = body.range(of: ": "), body.distance(from: body.startIndex, to: colon.lowerBound) <= 40 {
+                speaker = String(body[..<colon.lowerBound])
+                text = String(body[colon.upperBound...])
+            }
+            segments.append(Segment(startMs: start, endMs: end, speaker: speaker, text: text))
+        }
+        // A single-track recording has no labels to improve on.
+        guard segments.contains(where: { $0.speaker != nil }) else { return false }
+
+        let spans = segments.map { (start: Double($0.startMs) / 1000, end: Double($0.endMs) / 1000,
+                                    isMe: $0.speaker == labels.me) }
+        let names = VisualAnalyzer.speakerNames(for: spans, report: report)
+        guard !names.isEmpty else { return false }
+
+        let renamed = segments.enumerated().map { index, segment in
+            guard segment.speaker != nil, segment.speaker != labels.me else { return segment }
+            return Segment(startMs: segment.startMs, endMs: segment.endMs,
+                           speaker: names[index] ?? labels.others, text: segment.text)
+        }
+        do {
+            try plainText(renamed).write(to: folder.appendingPathComponent("transcript.txt"),
+                                         atomically: true, encoding: .utf8)
+            try srtText(renamed).write(to: srtURL, atomically: true, encoding: .utf8)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func parseSRTTime(_ text: String) -> Int? {
+        let parts = text.trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: ",", with: ":")
+            .split(separator: ":").compactMap { Int($0) }
+        guard parts.count == 4 else { return nil }
+        return ((parts[0] * 60 + parts[1]) * 60 + parts[2]) * 1000 + parts[3]
     }
 
     // MARK: - Formatting
